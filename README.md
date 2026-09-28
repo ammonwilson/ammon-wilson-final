@@ -33,3 +33,16 @@ docker run -d -p 8080:8080 bulletin-board
 
 If you would like to use a backend written in Go, [thewhitetulip](http://github.com/thewhitetulip) has written on. See [the source code](https://github.com/thewhitetulip/go-vue-events).
  
+
+
+git add
+git push
+git pull
+changing the origin URL
+git stash
+git revert
+git reset
+git log
+git diff
+git show
+useful flags/examples for those commands
