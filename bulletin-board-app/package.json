@@ -16,10 +16,13 @@
   "devDependencies": {
     "body-parser": "^1.14.1",
     "errorhandler": "^1.4.2",
+    "jest": "^30.5.2",
     "method-override": "^2.3.5",
     "morgan": "^1.6.1"
   },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "jest",
+    "test:coverage": "jest --coverage"
   }
 }
