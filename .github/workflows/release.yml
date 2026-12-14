@@ -1,0 +1,126 @@
+name: Final Project Release Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: AWS operation
+        type: choice
+        options:
+          - check
+          - deploy
+          - destroy
+        default: check
+      allowed_cidrs:
+        description: Allowed HTTP networks as a JSON array
+        required: false
+        default: '[]'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: final-project-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_DEFAULT_REGION: us-west-2
+      EXPECTED_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID }}
+      TF_VAR_image_tag: ${{ github.sha }}
+      TF_VAR_allowed_cidrs: ${{ inputs.allowed_cidrs }}
+      TF_IN_AUTOMATION: 'true'
+      OPERATION: ${{ inputs.operation }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Verify AWS credentials
+        run: |
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+
+          if [ "$ACCOUNT" != "$EXPECTED_ACCOUNT" ]; then
+            echo "Unexpected AWS account. Stopping."
+            exit 1
+          fi
+
+          echo "AWS authentication successful."
+          echo "STATE_BUCKET=ammon-wilson-final-state-$ACCOUNT" >> "$GITHUB_ENV"
+
+      - name: Setup Terraform
+        if: inputs.operation != 'check'
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.17.2'
+          terraform_wrapper: false
+
+      - name: Verify published Docker image
+        if: inputs.operation == 'deploy'
+        run: |
+          docker manifest inspect \
+            "thebayman2027/bulletin-board-final:$TF_VAR_image_tag" > /dev/null
+
+          echo "$TF_VAR_allowed_cidrs" | jq -e 'type == "array" and length > 0'
+
+      - name: Configure Terraform state bucket
+        if: inputs.operation == 'deploy'
+        run: |
+          if ! aws s3api head-bucket --bucket "$STATE_BUCKET" \
+            --expected-bucket-owner "$EXPECTED_ACCOUNT"; then
+            aws s3api create-bucket \
+              --bucket "$STATE_BUCKET" \
+              --region us-west-2 \
+              --create-bucket-configuration LocationConstraint=us-west-2
+          fi
+
+          aws s3api put-public-access-block \
+            --bucket "$STATE_BUCKET" \
+            --public-access-block-configuration \
+            BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+
+          aws s3api put-bucket-versioning \
+            --bucket "$STATE_BUCKET" \
+            --versioning-configuration Status=Enabled
+
+      - name: Initialize Terraform
+        if: inputs.operation != 'check'
+        working-directory: iac
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=$STATE_BUCKET"
+
+      - name: Validate infrastructure
+        if: inputs.operation != 'check'
+        working-directory: iac
+        run: terraform validate
+
+      - name: Terraform plan
+        if: inputs.operation != 'check'
+        working-directory: iac
+        run: |
+          if [ "$OPERATION" = "destroy" ]; then
+            terraform plan -destroy -input=false -lock-timeout=60s -out=tfplan
+          else
+            terraform plan -input=false -lock-timeout=60s -out=tfplan
+          fi
+
+      - name: Terraform apply
+        if: inputs.operation != 'check'
+        working-directory: iac
+        run: terraform apply -input=false tfplan
+
+      - name: Display application URL
+        if: inputs.operation == 'deploy'
+        working-directory: iac
+        run: |
+          echo "Application URL:"
+          terraform output -raw application_url
