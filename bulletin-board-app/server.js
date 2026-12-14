@@ -8,14 +8,33 @@ var express        = require('express'),
 
 var app = module.exports = express();
 
-app.engine('html', require('ejs').renderFile);
-app.set('view engine', 'html');
 app.use(morgan('dev'));
 app.use(bodyParser.urlencoded({ extended: false }));
 app.use(bodyParser.json());
 app.use(methodOverride());
-app.use(express.static(__dirname + '/'));
-app.use('/build', express.static('public'));
+const path = require('path');
+
+const publicAssets = [
+  'app.js',
+  'site.css',
+  'node_modules/bootstrap/dist/css/bootstrap.min.css',
+  'node_modules/vue/dist/vue.min.js',
+  'node_modules/vue-resource/dist/vue-resource.min.js'
+];
+
+publicAssets.forEach((asset) => {
+  app.get('/' + asset, (req, res) => {
+    res.sendFile(path.join(__dirname, asset));
+  });
+});
+
+app.use('/fonts', express.static(
+  path.join(__dirname, 'fonts')
+));
+
+app.use('/node_modules/bootstrap/dist/fonts', express.static(
+  path.join(__dirname, 'node_modules/bootstrap/dist/fonts')
+));
 
 var env = process.env.NODE_ENV;
 if ('development' == env) {
@@ -26,7 +45,7 @@ if ('development' == env) {
 }
 
 if ('production' == app.get('env')) {
-  app.use(errorHandler());
+  app.disable('x-powered-by');
 }
 
 app.get('/', routes.index);
