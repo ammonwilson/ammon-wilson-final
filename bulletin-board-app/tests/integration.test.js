@@ -69,3 +69,26 @@ describe('Server environment configuration', () => {
     }
   );
 });
+
+describe('Public file access', () => {
+  test.each([
+    '/app.js',
+    '/site.css',
+    '/node_modules/bootstrap/dist/css/bootstrap.min.css',
+    '/node_modules/vue/dist/vue.min.js',
+    '/node_modules/vue-resource/dist/vue-resource.min.js'
+  ])('Allows required asset %s', async (asset) => {
+    const response = await fetch(baseUrl + asset);
+    expect(response.status).toBe(200);
+  });
+
+  test.each([
+    '/server.js',
+    '/package.json',
+    '/backend/api.js',
+    '/node_modules/bootstrap/dist/js/bootstrap.min.js'
+  ])('Blocks internal file %s', async (file) => {
+    const response = await fetch(baseUrl + file);
+    expect(response.status).toBe(404);
+  });
+});

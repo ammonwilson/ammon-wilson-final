@@ -1,29 +1,27 @@
-name: Bulletin Board CI/CD
+name: Final Project Build Pipeline
 
 on:
   push:
-    branches:
-      - main
-
+    branches: [main]
   pull_request:
-    branches:
-      - main
-    types:
-      - closed
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-test-publish:
-    if: github.event_name == 'push' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: bulletin-board-app/package-lock.json
 
@@ -31,27 +29,36 @@ jobs:
         working-directory: bulletin-board-app
         run: npm ci
 
-      - name: Run unit tests
+      - name: Run unit and integration tests
         working-directory: bulletin-board-app
-        run: npm run test
+        run: npm test -- --runInBand
 
-      - name: Run code coverage
+      - name: Verify code coverage
         working-directory: bulletin-board-app
         run: npm run test:coverage
 
+      - name: Build Docker image
+        run: docker build -t bulletin-board-final:ci ./bulletin-board-app
+
+      - name: Test Docker container
+        run: |
+          docker run -d --rm --name smoke-test \
+            -p 127.0.0.1:8080:8080 bulletin-board-final:ci
+          trap 'docker stop smoke-test' EXIT
+          curl --fail --retry 10 --retry-connrefused \
+            --retry-delay 2 http://localhost:8080/api/events
+
       - name: Log in to Docker Hub
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./bulletin-board-app
-          file: ./bulletin-board-app/Dockerfile
-          push: true
-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/bulletin-board-app:latest
+      - name: Publish Docker image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          docker tag bulletin-board-final:ci thebayman2027/bulletin-board-final:latest
+          docker tag bulletin-board-final:ci thebayman2027/bulletin-board-final:${{ github.sha }}
+          docker push thebayman2027/bulletin-board-final:latest
+          docker push thebayman2027/bulletin-board-final:${{ github.sha }}
